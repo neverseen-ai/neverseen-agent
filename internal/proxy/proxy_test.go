@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/neverseen-ai/neverseen-agent/internal/detector"
 	"github.com/neverseen-ai/neverseen-agent/internal/vault"
 )
@@ -715,6 +717,65 @@ func TestUnreadableEncodingFailsClosed(t *testing.T) {
 	}
 }
 
+// Codex sends its Responses API body as zstd when signed in with a ChatGPT
+// account; refused, Codex could not be used through the agent at all.
+func TestZstdBodyIsMasked(t *testing.T) {
+	up := newUpstream(t, echoJSON)
+	agent := newAgent(t, up, nil)
+
+	zw, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed := zw.EncodeAll([]byte(`{"input":"write to benoit@example.fr"}`), nil)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		agent.URL+"/openai/v1/responses", bytes.NewReader(compressed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "zstd")
+	do(t, agent, req)
+
+	bodies, _ := up.received()
+	if len(bodies) != 1 {
+		t.Fatalf("the provider saw %d requests, want 1", len(bodies))
+	}
+	if strings.Contains(bodies[0], "benoit@example.fr") {
+		t.Errorf("the value reached the provider unmasked: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[0], "[EMAIL_") {
+		t.Errorf("the zstd body was not masked: %s", bodies[0])
+	}
+}
+
+// A protocol upgrade is refused, never relayed. Codex opens its Responses API
+// over a WebSocket first, and once the provider answered 101 every frame would
+// go both ways unread — the agent masks HTTP bodies and nothing else. Refused,
+// Codex falls back to HTTPS, which the agent does mask.
+func TestAProtocolUpgradeIsRefused(t *testing.T) {
+	up := newUpstream(t, echoJSON)
+	agent := newAgent(t, up, nil)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		agent.URL+"/openai/v1/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+
+	if got := do(t, agent, req); got.status == http.StatusSwitchingProtocols || got.status < 400 {
+		t.Errorf("status %d, want a refusal", got.status)
+	}
+	if _, paths := up.received(); len(paths) != 0 {
+		t.Errorf("the upgrade reached the provider: %v", paths)
+	}
+}
+
 // A page that rebinds its own domain to 127.0.0.1 reaches the loopback socket, but
 // its browser still sends that domain as the Host — and that request must not reach
 // the provider, or the page reads the restored answer.
@@ -783,6 +844,12 @@ func TestOversizedBodyIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	zenc, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zstdBomb := zenc.EncodeAll(make([]byte, requestMaxBytes+1), nil)
+
 	for _, tt := range []struct {
 		name     string
 		body     []byte
@@ -790,6 +857,7 @@ func TestOversizedBodyIsRefused(t *testing.T) {
 	}{
 		{"plain", bytes.Repeat([]byte("a"), requestMaxBytes+1), ""},
 		{"gzip", bomb.Bytes(), "gzip"},
+		{"zstd", zstdBomb, "zstd"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			up := newUpstream(t, echoJSON)

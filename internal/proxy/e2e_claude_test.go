@@ -68,10 +68,7 @@ func TestE2EClaudeCode(t *testing.T) {
 	// rather than write it, so the session needs no tool permission and leaves
 	// nothing behind. Keeping the values verbatim is what makes the answer carry
 	// evidence of the restoration.
-	prompt := "Voici un texte. Produis une page HTML complète qui le met en forme, " +
-		"une <section> par titre encadré de ===, en conservant toutes les valeurs " +
-		"telles quelles. N'écris aucun fichier : affiche seulement le HTML.\n\n" +
-		det.Sample()
+	prompt := e2ePrompt(det)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
@@ -90,13 +87,34 @@ func TestE2EClaudeCode(t *testing.T) {
 
 	// Written before the assertions, so a failure leaves the evidence behind
 	// rather than only a message about it.
-	page := saveE2EPage(t, answer)
+	page := saveE2EPage(t, "claude-session.html", answer)
+
+	restored := assertE2EExchange(t, tap.bodies(), answer)
+
+	t.Logf("%d requests reached the provider; %d/6 sampled values came back restored: %s",
+		len(tap.bodies()), len(restored), strings.Join(restored, ", "))
+	t.Logf("the page the session produced is at %s", page)
+}
+
+// e2ePrompt is the task every end-to-end session is given, whichever CLI runs it.
+func e2ePrompt(det *detector.Detector) string {
+	return "Voici un texte. Produis une page HTML complète qui le met en forme, " +
+		"une <section> par titre encadré de ===, en conservant toutes les valeurs " +
+		"telles quelles. N'écris aucun fichier : affiche seulement le HTML.\n\n" +
+		det.Sample()
+}
+
+// assertE2EExchange holds what every end-to-end session must show, whichever CLI
+// ran it: the task was done, no sampled value reached the provider in the bodies
+// sent upstream, the answer carries some of them back, and no bracket token is
+// left in it. It returns the sampled values that came back.
+func assertE2EExchange(t *testing.T, sent []string, answer string) []string {
+	t.Helper()
 
 	if !strings.Contains(strings.ToLower(answer), "<section") {
 		t.Errorf("the answer carries no <section>, so the task was not done:\n%s", truncate(answer, 800))
 	}
 
-	sent := tap.bodies()
 	if len(sent) == 0 {
 		t.Fatal("nothing reached the tap: the session did not go through the proxy")
 	}
@@ -147,10 +165,7 @@ func TestE2EClaudeCode(t *testing.T) {
 	if m := tokenLeak.FindString(answer); m != "" {
 		t.Errorf("%s is still in the answer: it was not expanded on the way out", m)
 	}
-
-	t.Logf("%d requests reached the provider; %d/6 sampled values came back restored: %s",
-		len(sent), len(restored), strings.Join(restored, ", "))
-	t.Logf("the page the session produced is at %s", page)
+	return restored
 }
 
 // tokenLeak matches the bracket tokens the agent mints, so the test can look for
@@ -160,7 +175,7 @@ var tokenLeak = regexp.MustCompile(`\[[A-Z][A-Z0-9_]*_\d+\]`)
 // saveE2EPage writes the answer where a reader can open it, and reports the path.
 // Markdown fences are stripped: the CLI usually wraps the page in them, and a
 // browser shows them as text at the top of the document.
-func saveE2EPage(t *testing.T, answer string) string {
+func saveE2EPage(t *testing.T, name, answer string) string {
 	t.Helper()
 
 	// Cleaned, which is the honest answer to "this path came from the
@@ -168,7 +183,7 @@ func saveE2EPage(t *testing.T, answer string) string {
 	// the process already runs as them.
 	path := filepath.Clean(os.Getenv("NEVERSEEN_E2E_OUTPUT"))
 	if path == "." {
-		path = filepath.Join("..", "..", "e2e-artefacts", "claude-session.html")
+		path = filepath.Join("..", "..", "e2e-artefacts", name)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("create the artefact directory: %v", err)

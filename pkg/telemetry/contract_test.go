@@ -404,7 +404,7 @@ func TestAFullBatchFitsTheBackendsBodyBound(t *testing.T) {
 	full := golden.Buckets[0]
 	// Every map at a plausible ceiling: a workstation talking to every vendor,
 	// through every client, masking every category, running every program.
-	for _, code := range []string{"anthropic", "openai", "gemini", "mistral", "groq", "together", "deepinfra", "xai"} {
+	for _, code := range []string{"anthropic", "openai", "codex", "gemini", "mistral", "groq", "together", "deepinfra", "xai"} {
 		full.Counters.Providers[code] = 1
 		full.Counters.Models["model-"+code+"-with-a-long-version-suffix-2026"] = TokenUsage{Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1}
 	}

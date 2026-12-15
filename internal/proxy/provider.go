@@ -14,7 +14,7 @@ import (
 // at ".../openai" reaches api.openai.com.
 //
 // Routing on an explicit segment rather than guessing from the path is what makes
-// eight providers work on one port. The alternative does not: six of these speak
+// nine providers work on one port. The alternative does not: six of these speak
 // the same OpenAI-compatible path, so "/v1/chat/completions" names no upstream at
 // all.
 //
@@ -35,6 +35,11 @@ type Provider struct {
 var DefaultProviders = []Provider{
 	{Code: "anthropic", BaseURL: "https://api.anthropic.com"},
 	{Code: "openai", BaseURL: "https://api.openai.com"},
+	// Codex signed in with a ChatGPT account, which talks to this private API and
+	// never to api.openai.com: without the route, the most common Codex install had
+	// no way through the agent. Named for the tool, because only Codex's path on that
+	// host is served — "chatgpt" would promise the web app, which does not come here.
+	{Code: "codex", BaseURL: "https://chatgpt.com/backend-api/codex"},
 	{Code: "gemini", BaseURL: "https://generativelanguage.googleapis.com"},
 	{Code: "mistral", BaseURL: "https://api.mistral.ai"},
 	{Code: "groq", BaseURL: "https://api.groq.com"},

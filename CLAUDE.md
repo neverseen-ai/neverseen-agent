@@ -31,6 +31,7 @@ make score            # gate per-category accuracy against score-baseline.json
 make score-update     # rewrite that floor from the current run — explain the delta
 make bench-accuracy   # the per-category accuracy report
 make e2e-claude       # real CLI, real provider, through the agent (spends quota)
+make e2e-codex        # the same for Codex signed in with ChatGPT
 
 go test ./internal/detector/ -run TestAccuracyCorpus -v   # one suite, verbose
 ```
@@ -49,7 +50,17 @@ and it is deliberately not repeated here.
   is the one exception — it assembles nothing and holds no secret. A third `main`
   clears the same bar or it does not ship.
 - **Fail closed**: a body the agent cannot read is a 415, never a pass-through;
-  one over 32 MiB *after decompression* is a 413 (`requestMaxBytes`).
+  one over 32 MiB *after decompression* is a 413 (`requestMaxBytes`). gzip and zstd
+  are read — zstd because Codex signed in with ChatGPT sends nothing else.
+- **A protocol upgrade is refused, never relayed** (501, `forward`): past a 101 the
+  frames go both ways unread. Codex asks for a WebSocket first and falls back to HTTPS.
+  `TestAProtocolUpgradeIsRefused`.
+- **An answer with no `Content-Type` is a stream when its first line is one**
+  (`sniffEventStream`). chatgpt.com sends Codex's stream untyped; read as JSON it was
+  expanded as flat text, a restored quote broke the event, and Codex retried forever.
+  `TestAStreamWithNoContentTypeIsReadAsAStream`.
+- **`codex` is the route for Codex signed in with ChatGPT** (`chatgpt.com/backend-api/codex`),
+  named for the tool because only its path on that host is served. `make e2e-codex`.
 - **Every route refuses a `Host` that is not this agent's** (`guardHost`, 421) — the
   defence against DNS rebinding reading a *restored* answer. Any IP literal passes,
   because a rebind always arrives under a name; `/settings` keeps its stricter guard.

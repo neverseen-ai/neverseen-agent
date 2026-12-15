@@ -8,6 +8,7 @@ divergence nothing could notice, because each path had its own tests and both pa
 ```
 request  →  refuse a Host that is not this agent's ⇒ 421
          →  resolve provider from first path segment
+         →  refuse a protocol upgrade ⇒ 501
          →  read body (decompressing if needed) — unreadable ⇒ 415, over 32 MiB ⇒ 413
          →  mask it value by value, seeded from the session vault
          →  save what was minted to the vault
@@ -22,10 +23,20 @@ response →  expand the masked values back (buffered or streamed)
 
 A provider is an upstream addressed by the **first path segment**: a caller pointed at
 `http://127.0.0.1:9787/anthropic` reaches `api.anthropic.com`, one pointed at `/openai`
-reaches `api.openai.com` (`provider.go:11-19`). Eight providers ship in
+reaches `api.openai.com` (`provider.go:11-19`). Nine providers ship in
 `DefaultProviders` (`provider.go:35`).
 
-Routing on an explicit segment rather than sniffing the path is what makes eight
+**`codex` is Codex signed in with a ChatGPT account**, and it is named for the tool,
+not the host. That sign-in never talks to `api.openai.com`: its traffic goes to
+`chatgpt.com/backend-api/codex`, a private API, so without this route the most common
+Codex install had no way through the agent — and `/openai`, the line every surface
+handed out, sent its token to a host that refuses it. Only Codex's path on that host is
+served; `chatgpt` would promise the web app, which does not come here. Codex reads no
+base-URL variable, so the line is `openai_base_url` in `~/.codex/config.toml`, and the
+`openai` caveat in `shellTools` says which of the two URLs a sign-in needs.
+`make e2e-codex` runs the real CLI through it.
+
+Routing on an explicit segment rather than sniffing the path is what makes nine
 providers work on one port: six of them speak the same OpenAI-compatible paths, so
 `/v1/chat/completions` names no upstream at all. An unknown code is refused **by name**
 with the list of the ones that exist (`proxy.go:465-473`) — a proxy that silently picked
@@ -102,12 +113,27 @@ hand would have gone on passing over dead code.
 **Fail closed.** `readBody` (`proxy.go:687`) decompresses a compressed body and returns an
 error for an encoding it cannot read. Forwarding a body the agent could not inspect is the
 one failure mode a data-loss-prevention tool must never have — hence the 415
-(`TestUnreadableEncodingFailsClosed`, `TestGzippedRequestBodyIsMasked`).
+(`TestUnreadableEncodingFailsClosed`, `TestGzippedRequestBodyIsMasked`). It reads gzip
+and zstd — zstd because Codex signed in with ChatGPT sends nothing else, and a 415 on
+every request is a client that cannot be used through the agent at all
+(`TestZstdBodyIsMasked`). The zstd decoder is `klauspost/compress`, the one dependency
+added for it: the standard library has a decoder only as `internal/zstd`, and a copy of
+it would be 2,300 lines of decompressor, facing bodies from outside, that nobody here
+maintains. Its window is capped at the body cap, because a frame may declare a window of
+gigabytes and the decoder allocates it before the read below gets to count.
+
+**A protocol upgrade is refused, never relayed** (`forward`, a 501). The agent masks
+HTTP bodies and nothing else; once a provider answers 101 the connection carries frames
+both ways that it never reads. Codex asks for a WebSocket before anything else, and the
+agent used to relay it — the provider happened to refuse, which is the only reason
+nothing went out in clear. Refused, Codex falls back to HTTPS, which is masked. Asked of
+the `Upgrade` header alone, wider than the `Connection` check `ReverseProxy` relays on
+(`TestAProtocolUpgradeIsRefused`).
 
 A body over `requestMaxBytes` (32 MiB, Anthropic's own request limit) is a 413 for the
 same reason: refused, never forwarded unread. The cap is measured on what gzip *yields*,
 not on what arrived — a few kilobytes of gzip inflate to gigabytes, and the read is what
-buffers them (`TestOversizedBodyIsRefused`).
+buffers them (`TestOversizedBodyIsRefused`, gzip and zstd both).
 
 **A request addressed to another name is refused before any route sees it**
 (`guardHost`, a 421). A page that rebinds its own domain to `127.0.0.1` is same-origin
@@ -428,6 +454,14 @@ keeps the single-regex fast path it always had (`standInsOf` is empty), so token
 byte-for-byte what it was.
 
 ## Streaming holds back a tail
+
+**An answer that declares no type is read as a stream when its first line is one**
+(`sniffEventStream`). chatgpt.com streams Codex's answer with no `Content-Type`, and
+`isTextual` reads an untyped answer as JSON. Not one document, the stream fell to the
+buffered path's flat-text expansion, and an original carrying a quote — the DMS
+coordinate `48°51'30.2"N` — went into an event's JSON unescaped. Codex could not parse
+the event and retried the turn, forever. Asked only of an untyped answer, so a declared
+type goes on deciding (`TestAStreamWithNoContentTypeIsReadAsAStream`).
 
 Generated text arrives in pieces of a few characters, so a token the model echoed is
 regularly split across two events. `streamRehydrator` (`stream.go:29`) keeps back anything

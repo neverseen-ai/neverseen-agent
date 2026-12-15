@@ -57,9 +57,9 @@ func TestShellEnvPrintsTheExportsWhenTheAgentAnswers(t *testing.T) {
 		}
 	}
 
-	// And the other six as comments, because they have no agreed variable name
+	// And the other seven as comments, because they have no agreed variable name
 	// and printing a guess would be an instruction that does nothing.
-	for _, provider := range []string{"gemini", "mistral", "groq", "together", "deepinfra", "xai"} {
+	for _, provider := range []string{"codex", "gemini", "mistral", "groq", "together", "deepinfra", "xai"} {
 		if !strings.Contains(got, "/"+provider) {
 			t.Errorf("the comment does not show the path for %q:\n%s", provider, got)
 		}

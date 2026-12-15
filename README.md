@@ -76,8 +76,10 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:9787/anthropic  claude
 ```
 
 Codex does not read `OPENAI_BASE_URL`: put
-`openai_base_url = "http://127.0.0.1:9787/openai"` in `~/.codex/config.toml` —
+`openai_base_url = "http://127.0.0.1:9787/codex"` in `~/.codex/config.toml` —
 the one in your home directory, since Codex ignores the key in a project's file.
+That is for Codex signed in with ChatGPT; signed in with an API key, end the URL
+in `/openai` instead.
 
 The console's **Connect an LLM agent** screen hands you the line for every tool the
 agent serves, with the caveat that goes with it.

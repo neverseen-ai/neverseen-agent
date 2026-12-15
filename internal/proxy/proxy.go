@@ -9,6 +9,7 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -28,6 +29,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/neverseen-ai/neverseen-agent/internal/detector"
 	"github.com/neverseen-ai/neverseen-agent/internal/telemetry"
@@ -485,6 +488,18 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A protocol upgrade is refused, never relayed: once the provider answers 101
+	// the connection carries frames both ways that the agent cannot read, so it
+	// would pass every value in clear. Codex asks for a WebSocket first and falls
+	// back to HTTPS on a refusal. Asked of the header alone, wider than the
+	// Connection check ReverseProxy relays on, so no spelling of it slips through.
+	if r.Header.Get("Upgrade") != "" {
+		s.countRefused()
+		http.Error(w, "neverseen: a protocol upgrade cannot be masked; send the request over HTTP",
+			http.StatusNotImplemented)
+		return
+	}
+
 	session := sessionOf(r)
 	ref, conversation, err := s.maskRequest(session, code, r)
 	if err != nil {
@@ -709,6 +724,18 @@ func readBody(r *http.Request) ([]byte, error) {
 		}
 		defer func() { _ = zr.Close() }()
 		src = zr
+	case "zstd":
+		// Codex signed in with a ChatGPT account sends its body this way. One
+		// goroutine, and a window no larger than the cap: a frame can declare a
+		// window of gigabytes, and the decoder would allocate it before the read
+		// below ever got to count.
+		zr, err := zstd.NewReader(r.Body,
+			zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(requestMaxBytes+1))
+		if err != nil {
+			return nil, fmt.Errorf("read a zstd body: %w", err)
+		}
+		defer zr.Close()
+		src = zr
 	default:
 		return nil, fmt.Errorf("cannot inspect a body encoded as %q", encoding)
 	}
@@ -762,7 +789,7 @@ func (s *Server) unmask(resp *http.Response) error {
 	// attached, and a trace's `unmask` duration would appear and vanish with the
 	// flag. What the flags reveal must never change what the agent does.
 
-	if isEventStream(resp.Header.Get("Content-Type")) {
+	if isEventStream(resp.Header.Get("Content-Type")) || sniffEventStream(resp) {
 		stream := newStreamRehydrator(resp.Body, known, s.usageSink(ref, conversation), s.audit.unmaskedSeen())
 		stream.onTool = s.toolSink(conversation)
 		stream.onDegraded = s.recorder.Degraded
@@ -986,6 +1013,28 @@ func isTextual(contentType string) bool {
 func isEventStream(contentType string) bool {
 	media, _, err := mime.ParseMediaType(contentType)
 	return err == nil && media == "text/event-stream"
+}
+
+// sniffEventStream reports whether an answer that declares no type is an event
+// stream, read off its first line, and leaves the body readable from the start.
+//
+// chatgpt.com streams Codex's answer with no Content-Type. Taken for one JSON
+// document, the stream was expanded as flat text, and an original carrying a quote
+// went into an event's JSON unescaped: Codex could not parse it and retried the
+// turn forever. Asked only of an untyped answer, so a declared type keeps deciding.
+func sniffEventStream(resp *http.Response) bool {
+	if resp.Header.Get("Content-Type") != "" || resp.Body == nil {
+		return false
+	}
+	br := bufio.NewReader(resp.Body)
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{br, resp.Body}
+	// Blocks until the first bytes arrive, which a stream sends at once. A body
+	// shorter than the peek returns what it has, and the check reads that.
+	head, _ := br.Peek(len("event:"))
+	return bytes.HasPrefix(head, []byte("event:")) || bytes.HasPrefix(head, []byte("data:"))
 }
 
 // sessionOf reads which conversation a request belongs to.

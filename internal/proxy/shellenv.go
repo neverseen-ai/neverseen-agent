@@ -35,7 +35,7 @@ import (
 // otherwise: adding a provider here is one place to think about both.
 //
 // Variable is the environment variable that provider's SDK reads, and only the two
-// that are de-facto standard are here. The other six have no agreed name, so
+// that are de-facto standard are here. The other seven have no agreed name, so
 // printing a guess would be an instruction that does nothing — their paths are
 // listed as comments instead, which an operator can act on.
 //
@@ -81,7 +81,8 @@ var shellTools = map[string]struct {
 		// The upgrade path is `make e2e-openai` — one real request per named
 		// tool, asserting the agent saw it.
 		Caveat: "codex does not read this: put openai_base_url = \"<the URL above>\" " +
-			"in ~/.codex/config.toml instead (user-level — the key is ignored in a project file)",
+			"in ~/.codex/config.toml instead (user-level — the key is ignored in a project file); " +
+			"signed in with ChatGPT rather than an API key, end the URL in /codex, not /openai",
 	},
 }
 

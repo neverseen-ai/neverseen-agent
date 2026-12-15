@@ -1,5 +1,5 @@
 .PHONY: help build run test test-cover lint fmt tidy score score-update bench-accuracy \
-	e2e-claude extension extension-e2e contract-update console console-test sign-release clean
+	e2e-claude e2e-codex extension extension-e2e contract-update console console-test sign-release clean
 
 BIN     := bin/neverseen
 PKG     := ./cmd/neverseen
@@ -58,6 +58,9 @@ bench-accuracy: ## Per-category accuracy report over the corpus
 
 e2e-claude: ## End-to-end: the Claude CLI through the agent to the real provider (spends quota)
 	NEVERSEEN_E2E_CLAUDE=1 go test ./internal/proxy/ -run TestE2EClaudeCode -v -timeout 10m
+
+e2e-codex: ## End-to-end: the Codex CLI (ChatGPT sign-in) through the agent to the real provider (spends quota)
+	NEVERSEEN_E2E_CODEX=1 go test ./internal/proxy/ -run TestE2ECodex -v -timeout 10m
 
 extension: ## Typecheck, test and build the browser extension into extension/dist
 	cd extension && npm ci && npm run check

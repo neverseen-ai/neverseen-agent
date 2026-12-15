@@ -141,8 +141,8 @@ const SERVED: [en: string, fr: string][] = [
   ["Session token", "Jeton de session"],
   ["URL carrying credentials (scheme://user:password@…)", "URL contenant des identifiants (scheme://user:password@…)"],
   [
-    'codex does not read this: put openai_base_url = "<the URL above>" in ~/.codex/config.toml instead (user-level — the key is ignored in a project file)',
-    'codex ne lit pas cette variable : mettez plutôt openai_base_url = "<l\'URL ci-dessus>" dans ~/.codex/config.toml (niveau utilisateur — la clé est ignorée dans un fichier de projet)',
+    'codex does not read this: put openai_base_url = "<the URL above>" in ~/.codex/config.toml instead (user-level — the key is ignored in a project file); signed in with ChatGPT rather than an API key, end the URL in /codex, not /openai',
+    'codex ne lit pas cette variable : mettez plutôt openai_base_url = "<l\'URL ci-dessus>" dans ~/.codex/config.toml (niveau utilisateur — la clé est ignorée dans un fichier de projet) ; connecté avec ChatGPT plutôt qu\'avec une clé API, terminez l\'URL par /codex et non /openai',
   ],
   ["PEM private key, whole block", "Clé privée PEM, bloc entier"],
   ["PEM private key header", "En-tête de clé privée PEM"],

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -81,8 +82,8 @@ func TestStreamRehydratorReassemblesASplitToken(t *testing.T) {
 	}
 }
 
-// The OpenAI-compatible shape, which the seven providers that are not Anthropic
-// speak. A rehydrator that only knew one shape would silently do nothing for
+// The OpenAI-compatible shape, which the seven providers that are neither Anthropic
+// nor Codex speak. A rehydrator that only knew one shape would silently do nothing for
 // most of the catalogue of providers.
 func TestStreamRehydratorHandlesTheOpenAIShape(t *testing.T) {
 	known := map[string]string{"[NIR_1]": "184037511600176"}
@@ -487,5 +488,43 @@ func TestStreamRehydratorReportsAnUnknownNameOnce(t *testing.T) {
 				t.Errorf("reported %v, want [PLATE_553] once", unknown)
 			}
 		})
+	}
+}
+
+// chatgpt.com streams Codex's answer with no Content-Type at all. Read as a buffered
+// JSON answer, the stream was no one document, so its tokens were expanded as flat
+// text: an original carrying a quote — the DMS coordinate 48°51'30.2"N — went into
+// the event's JSON unescaped, Codex could not parse the event, and retried the turn
+// forever. The body names itself a stream by its first line, and is read as one.
+func TestAStreamWithNoContentTypeIsReadAsAStream(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		i := strings.Index(string(body), "[GEO_")
+		if i < 0 {
+			t.Errorf("the coordinate was not masked: %s", body)
+			return
+		}
+		token := string(body)[i : i+strings.Index(string(body)[i:], "]")+1]
+		ev, _ := json.Marshal(map[string]any{"type": "response.output_text.done", "text": "at " + token})
+		// Deleted rather than left unset: the server would sniff one otherwise.
+		w.Header()["Content-Type"] = nil
+		fmt.Fprintf(w, "event: response.output_text.done\ndata: %s\n\n", ev)
+	})
+	agent := newAgent(t, up, []string{"fr"})
+
+	reply := post(t, agent, "/openai/v1/responses", "s1", `{"c":"je suis à 48°51'30.2\"N 2°17'40.2\"E"}`)
+
+	var data string
+	for _, line := range strings.Split(reply.body, "\n") {
+		if d, ok := strings.CutPrefix(line, "data: "); ok {
+			data = d
+		}
+	}
+	var event struct{ Text string }
+	if err := json.Unmarshal([]byte(data), &event); err != nil {
+		t.Fatalf("the caller was handed an event that is not JSON: %v\n%s", err, reply.body)
+	}
+	if event.Text != `at 48°51'30.2"N 2°17'40.2"E` {
+		t.Errorf("the caller read %q, want the coordinate restored", event.Text)
 	}
 }
