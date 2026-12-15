@@ -1,5 +1,5 @@
 .PHONY: help build run test test-cover lint fmt tidy score score-update bench-accuracy \
-	e2e-claude extension extension-e2e contract-update console console-test clean
+	e2e-claude extension extension-e2e contract-update console console-test sign-release clean
 
 BIN     := bin/neverseen
 PKG     := ./cmd/neverseen
@@ -107,5 +107,15 @@ third-party: ## Regenerate THIRD_PARTY_LICENSES from the module cache
 	  done; \
 	} > THIRD_PARTY_LICENSES
 	@echo "THIRD_PARTY_LICENSES: $$(grep -c '^' THIRD_PARTY_LICENSES) lines, $$(grep -c '^--------' THIRD_PARTY_LICENSES | awk '{print $$1/2}') modules"
+# The release key is on the maintainer's machine and in no CI secret, so this is
+# run by hand after the release workflow has published TAG — and until it is,
+# installed agents see that release and decline it as not signed yet.
+sign-release: ## Sign a published release's checksums: make sign-release TAG=v1.2.3 KEY=path/to/key
+	@test -n "$(TAG)" && test -n "$(KEY)" || { echo "usage: make sign-release TAG=v1.2.3 KEY=path/to/key"; exit 1; }
+	@mkdir -p dist/sign
+	curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/neverseen-ai/neverseen-agent/releases/download/$(TAG)/checksums.txt" -o dist/sign/checksums.txt
+	go run ./internal/update/sign/sign.go sign "$(KEY)" dist/sign/checksums.txt
+	@echo "Upload dist/sign/checksums.txt.sig to the $(TAG) release, under that name."
+
 clean: ## Remove build artefacts
 	rm -rf bin dist coverage.out coverage.html

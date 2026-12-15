@@ -38,6 +38,11 @@ type Agent struct {
 	// and not a degraded one. It is what start-up configured: an agent enrolled
 	// later from the settings page gains a reporter this field does not name.
 	Reporter *telemetry.Reporter
+
+	// AutoUpdate says whether the command serving this agent should install new
+	// releases. Read here because the environment is; acted on by the command,
+	// because replacing the binary and stopping is not the server's to do.
+	AutoUpdate bool
 }
 
 // Supervise runs the reporter — the one configured at start-up, or one the settings
@@ -222,7 +227,12 @@ func FromEnv(logger *slog.Logger, opts Options) (*Agent, error) {
 		return nil, err
 	}
 
-	agent := &Agent{Server: srv, Addr: addr}
+	autoUpdate, err := autoUpdateFromEnv()
+	if err != nil {
+		return nil, err
+	}
+
+	agent := &Agent{Server: srv, Addr: addr, AutoUpdate: autoUpdate}
 	// Wired here rather than in New, for the reason the reporter's Gain is: a server
 	// built by a test reads nothing, and no rtk on the machine running it can reach
 	// an assertion.

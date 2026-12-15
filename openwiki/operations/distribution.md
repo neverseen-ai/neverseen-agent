@@ -211,6 +211,70 @@ and the branch of `install.sh` that unpacks one had nothing to fetch.
 `-ldflags "-X main.version=…"` stamp is silently inert and every release reports the same
 string — which is what Agent Veil shipped.
 
+## Updates
+
+The agent installs new releases on its own (`internal/update`, wired in
+`cmd/neverseen/update.go`). `neverseen update` does the same on demand, and
+`NEVERSEEN_AUTO_UPDATE=off` switches the automatic half off. It is on by default because
+the workstations this is built for have nobody pushing software to them, and an agent left
+on an old release is one whose patterns miss what a newer one masks, with nothing to say so.
+
+**A release is installed on a signature, never on its checksum.** `checksums.txt` is
+published beside the archive, so whoever can publish a release can publish a matching
+digest: it catches a corrupted download and nothing else. What an agent trusts is
+`checksums.txt.sig`, an ed25519 signature over that file, checked against the public keys
+compiled into the binary (`internal/update/key.go`). The archive's name carries its version
+and is looked up in the signed list, which is what binds the version to the signature.
+`TestWhatTheReleaseKeyDidNotSignIsRefused` is the list of what somebody holding the
+repository and not the key can publish.
+
+**The key is on the maintainer's machine and in no CI secret** — a release published by
+whoever controls the repository or its workflows is exactly what the signature is there to
+refuse. So a release takes two steps: the workflow publishes on the tag, then the maintainer
+runs `make sign-release TAG=vX.Y.Z KEY=…` and uploads `checksums.txt.sig` to the release.
+Between the two, agents see the release and decline it (`ErrUnsigned`, one quiet log line)
+and ask again later; **the signature is what rolls a release out**, which also makes it the
+moment to try the archives by hand first. `go run ./internal/update/sign/sign.go generate`
+makes a key; to replace one, add the new public key, ship a release signed with the old,
+and only then drop the old.
+
+**Only a strictly newer release, and only over a release.** Every release ever signed stays
+validly signed, so the comparison is the only thing that stops an old one being served
+again (`TestAReleaseThatIsNotNewerIsNeverInstalled`). A build whose version is not three
+numbers — `dev`, a snapshot, a `git describe` suffix — asks the network nothing
+(`TestABuildThatIsNotAReleaseAsksNothing`).
+
+**The new agent is run before it replaces anything** (`neverseen version`, which must print
+the release's own version): an agent that does not start is every tool on the workstation
+pointed at a port nothing answers on, and the binary that could have fetched the fix is the
+one just replaced. Each binary is written under a second name and renamed over the first —
+a running executable can be renamed everywhere and safely overwritten nowhere — and the one
+it replaced is kept as `neverseen.old`, the way back. The icon is replaced only where one
+is installed.
+
+**The agent restarts once no request is in flight** (`watchForUpdate`): it stops, exits
+non-zero, and the supervisor starts the new binary — non-zero because the Windows task
+restarts on failure only. A restart cuts whatever is streaming, so it waits for an idle
+moment, with no deadline. The first check is two minutes after start-up and then every six
+hours, so a laptop shut every evening still gets its answer. Nothing in this path can stop
+the masking: every failure is a log line and another attempt.
+
+**What it sends**: a `HEAD` on `/releases/latest` and, when there is something newer, three
+`GET`s, to GitHub, over https only, redirects included. The `User-Agent` is
+`neverseen-updater` — no version, no machine, no identity.
+
+Known ceilings, each a `TODO:` or stated here:
+
+- **`install.sh` and `install.ps1` still verify the checksum only.** The first install has
+  no binary to carry a key, and ed25519 is not something portable shell verifies.
+- **The icon keeps running the previous binary until the next login**, or until
+  `neverseen service restart`: nothing supervises it, by design.
+- **On Windows the gap is the task's restart interval, a minute.** launchd and systemd
+  restart in seconds.
+- **The session mapping does not survive the restart**, as for any restart: the session
+  book gives each value its name back, and a conversation resends its history every turn.
+- **The key file is the bare seed**, protected by its permissions (`sign.go`).
+
 ### The installer is driven by a test, not only by hand
 
 `internal/install` holds nothing but `install_test.go`, and what it tests is a shell

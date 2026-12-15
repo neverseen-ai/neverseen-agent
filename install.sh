@@ -598,6 +598,9 @@ do_uninstall() {
 
     unwire_shell
     rm -f "$BIN_DIR/$BIN_NAME" "$BIN_DIR/$TRAY_NAME"
+    # And what an update left beside them: the binary each one replaced, and a new
+    # one that was written and never moved into place.
+    rm -f "$BIN_DIR/$BIN_NAME.old" "$BIN_DIR/$TRAY_NAME.old" "$BIN_DIR/$BIN_NAME.new" "$BIN_DIR/$TRAY_NAME.new"
     say "Removed $BIN_DIR/$BIN_NAME and, if it was there, $BIN_DIR/$TRAY_NAME"
 
     # The config and the identity are left alone on purpose. The config is the

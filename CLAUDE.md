@@ -531,6 +531,24 @@ and it is deliberately not repeated here.
   `neverseen service uninstall` deletes (`proxy.ForgetNames`): the rest is state worth more
   than the agent — the configuration, the identity a backend bills by, an undelivered
   outage — and the book is only a record of values nothing sweeps once the agent is gone.
+- **A release is installed on a signature, never on its checksum** (`internal/update`).
+  `checksums.txt` is published beside the archive, so whoever can publish a release
+  publishes a matching digest; the agent trusts `checksums.txt.sig`, ed25519 over that
+  file, against the keys compiled in (`key.go`). **The private key is on the maintainer's
+  machine and in no CI secret** — never move the signing into `release.yml`: a release
+  from whoever holds the repository is what the signature refuses. A release rolls out
+  when `make sign-release` and an upload follow the tag, not before (`ErrUnsigned`).
+  `TestWhatTheReleaseKeyDidNotSignIsRefused`.
+- **Only a strictly newer release, over a release build**: every signed release stays
+  signed, so the comparison is all that stops an old one being served again, and a `dev`
+  or snapshot build asks the network nothing.
+  `TestAReleaseThatIsNotNewerIsNeverInstalled`, `TestABuildThatIsNotAReleaseAsksNothing`.
+- **The new agent is run before it replaces anything, and replaced by rename** — the
+  previous one kept as `neverseen.old`. The agent then restarts **once no request is in
+  flight** (`watchForUpdate`), by exiting non-zero for its supervisor: Windows restarts
+  on failure only. Nothing on this path may stop the masking, and the request it makes
+  names no machine and no version. `TestABinaryThatDoesNotRunIsNotInstalled`,
+  `TestAnInstalledReleaseWaitsForRequestsInFlight`.
 
 ## Conventions
 

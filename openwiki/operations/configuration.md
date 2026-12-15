@@ -17,6 +17,7 @@ it, which is how Agent Veil ended up applying a default on one path and not the 
 | `NEVERSEEN_LISTEN` | `proxy.EnvListen` | `127.0.0.1:9787` | loopback on purpose — see below |
 | `NEVERSEEN_PROVIDERS` | `proxy.EnvProviders` | none | `code=url` pairs, applied as **overrides** onto the default set |
 | `NEVERSEEN_ENCRYPTION_KEY` | `proxy.EnvEncryptionKey` | generated per process | 32 bytes, hex, for the session mapping |
+| `NEVERSEEN_AUTO_UPDATE` | `proxy.EnvAutoUpdate` | `on` | `on` or `off`; anything else is refused at start-up. See [updates](distribution.md#updates) |
 | `NEVERSEEN_BACKEND_URL` | `proxy.EnvBackendURL` | unset = **no supervision at all** | no reporter is built; a whole feature rather than a disabled one |
 | `NEVERSEEN_ENROLMENT_TOKEN` | `proxy.EnvEnrolmentToken` | unset | presented once, traded for a per-agent identity |
 | `NEVERSEEN_IDENTITY_FILE` | `proxy.EnvIdentityFile` | `~/.neverseen/agent.json` | where the issued identity is kept |

@@ -157,6 +157,11 @@ It does **not** touch your shell profile unless you ask for it with `--shell`.
 Already cloned at step 1? `./install.sh` from that directory skips the download
 and uses the binary you just built.
 
+An installed release keeps itself up to date: it takes each newer release once
+that release is signed with the key compiled into the agent, and restarts when no
+request is in flight. `neverseen update` does it on demand, and
+`NEVERSEEN_AUTO_UPDATE=off` in `~/.neverseen/.env` switches it off.
+
 **3. Choose what to look for**
 
 ```bash

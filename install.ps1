@@ -192,6 +192,9 @@ if ($Uninstall) {
 
     Remove-ShellLine
     Remove-Item -Path $Agent, $Tray -Force -ErrorAction SilentlyContinue
+    # And what an update left beside them: the binary each one replaced, and a new
+    # one that was written and never moved into place.
+    Remove-Item -Path "$Agent.old", "$Tray.old", "$Agent.new", "$Tray.new" -Force -ErrorAction SilentlyContinue
     Write-Host "Removed the binaries from $BinDir"
 
     # The config and the identity are left alone on purpose. The identity is what a

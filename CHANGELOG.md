@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); eac
 
 ## [Unreleased]
 
+### Added
+
+- The agent installs new releases on its own: it asks GitHub for the latest one shortly after starting and every six hours, installs it only when it is newer and signed with the release key compiled into the binary, and restarts once no request is in flight. The binary it replaced is kept as `neverseen.old`. `NEVERSEEN_AUTO_UPDATE=off` switches it off
+- `neverseen update` installs the latest signed release on demand
+
 ## [0.3.0] - 2026-11-17
 
 ### Security

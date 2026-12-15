@@ -39,6 +39,7 @@ func TestDocumentedEnvironmentMatchesTheCode(t *testing.T) {
 		proxy.EnvListen,
 		proxy.EnvProviders,
 		proxy.EnvEncryptionKey,
+		proxy.EnvAutoUpdate,
 		proxy.EnvBackendURL,
 		proxy.EnvEnrolmentToken,
 		proxy.EnvIdentityFile,
@@ -73,7 +74,7 @@ func TestUsageNamesEverySetting(t *testing.T) {
 	for _, name := range []string{
 		detector.EnvLocale, detector.EnvAllowList, detector.EnvSubstitution,
 		detector.EnvSecretLevel,
-		proxy.EnvListen, proxy.EnvProviders, proxy.EnvEncryptionKey,
+		proxy.EnvListen, proxy.EnvProviders, proxy.EnvEncryptionKey, proxy.EnvAutoUpdate,
 		proxy.EnvBackendURL, proxy.EnvEnrolmentToken, proxy.EnvIdentityFile,
 	} {
 		if !strings.Contains(usage, name) {

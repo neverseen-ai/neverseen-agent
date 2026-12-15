@@ -35,6 +35,10 @@ const (
 
 	// EnvIdentityFile is where that issued identity is kept.
 	EnvIdentityFile = "NEVERSEEN_IDENTITY_FILE"
+
+	// EnvAutoUpdate is "off" for an agent that never replaces itself. Unset or
+	// "on", it installs each signed release — see autoUpdateFromEnv.
+	EnvAutoUpdate = "NEVERSEEN_AUTO_UPDATE"
 )
 
 // DefaultIdentityFile is where an agent keeps the identity a backend issued it.
@@ -134,4 +138,23 @@ func encryptionKeyFromEnv() ([]byte, error) {
 		return nil, fmt.Errorf("%s decodes to %d bytes, want 32 for AES-256", EnvEncryptionKey, len(key))
 	}
 	return key, nil
+}
+
+// autoUpdateFromEnv reports whether this agent installs new releases on its own.
+//
+// On unless switched off, and that default is the point: the workstations this is
+// built for have nobody pushing software to them, and an agent left on an old
+// release is one whose patterns miss what a newer one masks, with nothing to say
+// so. A value that is neither spelling is refused rather than read as one of them —
+// "false" taken for "on" is an agent updating itself on a machine whose owner
+// wrote that it must not.
+func autoUpdateFromEnv() (bool, error) {
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv(EnvAutoUpdate))); v {
+	case "", "on":
+		return true, nil
+	case "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s is %q, want on or off", EnvAutoUpdate, v)
+	}
 }

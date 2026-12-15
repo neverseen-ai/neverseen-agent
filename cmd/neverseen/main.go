@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,6 +60,7 @@ Usage:
                            directory and print it; nothing is sent or queued
   neverseen service <cmd> register the agent to start at login, or take it back
                            off: install, uninstall, restart
+  neverseen update        install the latest signed release now
   neverseen version       print the version
 
 Point a client at the agent by naming the provider in the path:
@@ -85,6 +87,8 @@ Configuration:
   %-28s address to listen on (default %s).
   %-28s upstream overrides, as code=url pairs.
   %-28s 32-byte hex key for the session mapping.
+  %-28s off for an agent that never installs a new
+                               release on its own. Unset means on.
 
 Supervision is optional, and the agent is complete without it:
   %-28s a supervision backend. Unset means none.
@@ -175,6 +179,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runService(args[1:], stdout)
 	case "replay":
 		return runReplay(args[1:], stdout)
+	case "update":
+		return runUpdate(stdout)
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return nil
@@ -258,6 +264,7 @@ func printUsage(w io.Writer) {
 		proxy.EnvListen, proxy.DefaultListen,
 		proxy.EnvProviders,
 		proxy.EnvEncryptionKey,
+		proxy.EnvAutoUpdate,
 		proxy.EnvBackendURL,
 		proxy.EnvEnrolmentToken,
 		proxy.EnvIdentityFile, proxy.DefaultIdentityFile)
@@ -448,9 +455,17 @@ func printRevealBanner(w io.Writer, agent *proxy.Agent, reveal bool) {
 // supervision and the last heartbeat are one thing to get right, and this is where
 // a second entrypoint would have to come to reuse it rather than reimplement it.
 func serveAgent(logger *slog.Logger, agent *proxy.Agent) error {
+	// Counted here, around the whole handler, so an update knows when restarting
+	// cuts nothing: a streamed answer holds its handler for as long as it streams.
+	var inFlight atomic.Int64
+	handler := agent.Server.Handler()
 	server := &http.Server{
-		Addr:              agent.Addr,
-		Handler:           agent.Server.Handler(),
+		Addr: agent.Addr,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inFlight.Add(1)
+			defer inFlight.Add(-1)
+			handler.ServeHTTP(w, r)
+		}),
 		ConnContext:       agent.Server.ConnContext,
 		ReadHeaderTimeout: 30 * time.Second,
 	}
@@ -505,32 +520,51 @@ func serveAgent(logger *slog.Logger, agent *proxy.Agent) error {
 		close(errs)
 	}()
 
+	// Buffered, so the watcher's one send never waits on an agent already stopping.
+	updated := make(chan string, 1)
+	if agent.AutoUpdate {
+		if u, err := newUpdater(); err != nil {
+			logger.Warn("this agent will not update itself", "error", err)
+		} else {
+			go watchForUpdate(ctx, logger, u, func() bool { return inFlight.Load() > 0 }, defaultUpdatePace, updated)
+		}
+	}
+
+	var release string
 	select {
 	case err := <-errs:
 		return err
+	case release = <-updated:
 	case <-ctx.Done():
-		// Released now rather than by the defer at the return, so a second Ctrl-C
-		// during the bounded waits below takes the signal's default action and ends
-		// the process. With the signal still captured it was swallowed, and an
-		// operator who had asked twice sat through up to 35 seconds for a backend
-		// that was not going to answer. The deferred call is kept; it is idempotent.
-		stop()
-		logger.Info("stopping, letting requests in flight finish")
-
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		err := server.Shutdown(shutdownCtx)
-
-		// Bounded, because a hung backend must not stop the agent from stopping.
-		select {
-		case <-reported:
-		// A second past the reporter's own bound, so it is that deadline which ends
-		// the last delivery, never the process exiting under it.
-		case <-time.After(telemetry.ShutdownWait + time.Second):
-			logger.Warn("the last heartbeat did not finish; its window will be retried on restart")
-		}
-		return err
 	}
+
+	// Released now rather than by the defer at the return, so a second Ctrl-C
+	// during the bounded waits below takes the signal's default action and ends
+	// the process. With the signal still captured it was swallowed, and an
+	// operator who had asked twice sat through up to 35 seconds for a backend
+	// that was not going to answer. The deferred call is kept; it is idempotent.
+	stop()
+	logger.Info("stopping, letting requests in flight finish")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := server.Shutdown(shutdownCtx)
+
+	// Bounded, because a hung backend must not stop the agent from stopping.
+	select {
+	case <-reported:
+	// A second past the reporter's own bound, so it is that deadline which ends
+	// the last delivery, never the process exiting under it.
+	case <-time.After(telemetry.ShutdownWait + time.Second):
+		logger.Warn("the last heartbeat did not finish; its window will be retried on restart")
+	}
+	if err == nil && release != "" {
+		// An error, so the exit is non-zero, and that is for Windows: launchd
+		// and systemd restart the agent however it ends, and the scheduled task
+		// only when it fails.
+		return fmt.Errorf("stopped to be started again as %s", release)
+	}
+	return err
 }
 
 // runEnv prints the shell exports, or deliberately nothing.
