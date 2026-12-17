@@ -130,8 +130,8 @@ func runMask(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	// Printed from the agent's reply rather than from what was asked for, which is
-	// also this command's answer to the race it cannot avoid — see newSet.
+	// Printed from the agent's reply rather than from what was asked for, so what is
+	// shown is what the agent applies — though not a write it lost, see newSet.
 	writeCatalogue(stdout, after)
 	return nil
 }
@@ -142,9 +142,14 @@ func runMask(args []string, stdout io.Writer) error {
 // whole set precisely to avoid one. The reason it is acceptable here and not there:
 // the hazard is two *surfaces* changing the policy at the same moment, and this is a
 // person at a keyboard who has just been shown the state and is about to be shown it
-// again. If the menu bar changed something in between, the report this prints
-// afterwards says so — which is the same mitigation the menu bar uses when it
-// redraws from the agent's reply rather than from its own click.
+// again. The window is the few milliseconds between Query and SetPolicy, and what
+// lands in it is lost silently: if the console switched a category back on in
+// between, this resends the state read before it, and the report printed afterwards
+// shows the result, not that anything was overwritten.
+//
+// TODO: a lost write is undetected. The upgrade path is a revision served on
+// /healthz and required by PUT /policy (409 on a stale one), which every surface
+// would then have to send.
 //
 // A name may be a category or a family. Both, because the whole point of grouping
 // forty categories is that people think in families, and "--off personal" is what
@@ -214,6 +219,11 @@ func parseLocales(status proxy.Status, spec string) ([]string, error) {
 				name, strings.Join(status.AvailableLocales, ", "))
 		}
 		out = append(out, code)
+	}
+	// The same accident one step on: "$A,$B" with both unset is ",", which names no
+	// country and would otherwise clear the selection exactly as "none" does.
+	if len(out) == 0 {
+		return nil, fmt.Errorf("--locales %q names no country — say none to load none", spec)
 	}
 	return out, nil
 }

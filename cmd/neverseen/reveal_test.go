@@ -56,7 +56,7 @@ func TestTheBannerPrintsTheCommandToRunElsewhere(t *testing.T) {
 
 // An agent with no locale is healthy and recognises almost nothing, so an empty
 // console means one of two opposite things. The banner has to say which.
-func TestTheBannerWarnsWhenNothingWouldBeMasked(t *testing.T) {
+func TestTheBannerSaysWhatIsMaskedWithNoCountry(t *testing.T) {
 	t.Setenv("NEVERSEEN_PII_LOCALE", "")
 
 	agent, err := proxy.FromEnv(nil, proxy.Options{
@@ -74,8 +74,14 @@ func TestTheBannerWarnsWhenNothingWouldBeMasked(t *testing.T) {
 	var out bytes.Buffer
 	printRevealBanner(&out, agent, true)
 
-	if got := out.String(); !strings.Contains(got, "Nothing will be masked") {
+	// Not "nothing will be masked": an address and a key are still found without a
+	// country, and a banner saying otherwise misreads every replacement that follows.
+	got := out.String()
+	if !strings.Contains(got, "No country pattern set is loaded") {
 		t.Errorf("no warning for an agent with no locale:\n%s", got)
+	}
+	if !strings.Contains(got, "locale-independent") || strings.Contains(got, "Nothing will be masked") {
+		t.Errorf("the warning does not say what is still masked:\n%s", got)
 	}
 }
 

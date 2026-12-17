@@ -144,6 +144,112 @@ func TestTheLastWindowIsFiledBeforeTheCommandReturns(t *testing.T) {
 	}
 }
 
+// What a request in flight at the signal cost is in the last window too.
+//
+// The reporter used to share the signal's context, so it closed its last bucket the
+// moment SIGTERM arrived — while Shutdown was still letting this answer finish — and
+// the tokens the answer reported went into a recorder nothing read again. Every
+// restart with a conversation streaming dropped what that turn cost.
+func TestARequestInFlightAtTheSignalIsInTheLastWindow(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		heartbeats []telemetry.Heartbeat
+	)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/enrol":
+			_ = json.NewEncoder(w).Encode(telemetry.EnrolResponse{
+				AgentID: "agt_shutdown_test",
+				Key:     strings.Repeat("ab", 32),
+			})
+		case "/v1/heartbeats":
+			body, _ := io.ReadAll(r.Body)
+			var batch telemetry.HeartbeatBatch
+			if err := json.Unmarshal(body, &batch); err == nil {
+				mu.Lock()
+				heartbeats = append(heartbeats, batch.Windows()...)
+				mu.Unlock()
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer backend.Close()
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		once.Do(func() { close(started) })
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"late-model","usage":{"input_tokens":11,"output_tokens":5}}`))
+	}))
+	defer provider.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	testHome(t)
+	addr := freePort(t)
+	t.Setenv("NEVERSEEN_LISTEN", addr)
+	t.Setenv("NEVERSEEN_PROVIDERS", "anthropic="+provider.URL)
+	t.Setenv("NEVERSEEN_PII_LOCALE", "fr")
+	t.Setenv("NEVERSEEN_BACKEND_URL", backend.URL)
+	t.Setenv("NEVERSEEN_ENROLMENT_TOKEN", "enrol-me")
+	t.Setenv("NEVERSEEN_IDENTITY_FILE", filepath.Join(t.TempDir(), "agent.json"))
+
+	returned := make(chan error, 1)
+	go func() { returned <- runProxy(nil, io.Discard) }()
+	waitUntilAnswering(t, "http://"+addr+"/healthz")
+
+	answered := make(chan error, 1)
+	go func() {
+		resp, err := http.Post("http://"+addr+"/anthropic/v1/messages", "application/json",
+			strings.NewReader(`{"c":"hello"}`))
+		if err == nil {
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+		}
+		answered <- err
+	}()
+	<-started
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("signal: %v", err)
+	}
+	// Long enough for a reporter ended by the signal to have closed its last bucket,
+	// which is the failure this test exists to catch.
+	time.Sleep(500 * time.Millisecond)
+	close(release)
+
+	if err := <-answered; err != nil {
+		t.Fatalf("the request in flight was cut: %v", err)
+	}
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Fatalf("runProxy returned %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("runProxy did not return after SIGTERM")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var input int
+	for _, hb := range heartbeats {
+		input += hb.Counters.Models["late-model"].Input
+	}
+	if input != 11 {
+		t.Errorf("the last window carried %d input tokens of the answer in flight, want 11; the backend got %+v",
+			input, heartbeats)
+	}
+}
+
 // freePort returns an address nothing is listening on.
 //
 // A real port rather than :0 because the test has to poll the agent's own health

@@ -320,6 +320,17 @@ func TestUsageNamesTheMaskCommand(t *testing.T) {
 	}
 }
 
+// A switch survives a restart (policy.json), so the general help must not call it
+// temporary: somebody who believed that would restart and think the category masked.
+func TestUsageDoesNotCallASwitchTemporary(t *testing.T) {
+	var out strings.Builder
+	printUsage(&out)
+
+	if got := out.String(); strings.Contains(got, "for this run") {
+		t.Errorf("the usage text calls a stored switch temporary:\n%s", got)
+	}
+}
+
 func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	t.Helper()
 	w.Header().Set("Content-Type", "application/json")
@@ -411,6 +422,23 @@ func TestMaskTakesNoneAsALocaleSelection(t *testing.T) {
 	}
 	if len(agent.sent) != 0 {
 		t.Errorf("an empty --locales sent %v", agent.sent)
+	}
+}
+
+// A list that names no country is what "$A,$B" becomes with both unset. It is
+// refused rather than read as none, which would stop every national identifier being
+// found and keep it so across a restart.
+func TestMaskRefusesALocaleListThatNamesNoCountry(t *testing.T) {
+	for _, spec := range []string{",", " , ", ",,", " ,\t, "} {
+		agent := newFakeAgent(t)
+
+		var out strings.Builder
+		if err := runMask([]string{"--locales", spec}, &out); err == nil {
+			t.Errorf("--locales %q was accepted", spec)
+		}
+		if len(agent.sent) != 0 {
+			t.Errorf("--locales %q sent %v", spec, agent.sent)
+		}
 	}
 }
 

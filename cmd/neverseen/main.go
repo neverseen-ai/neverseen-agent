@@ -51,7 +51,7 @@ Usage:
   neverseen scan [file]   report the sensitive values in a file, or in stdin
   neverseen status        report whether the agent is masking, and what
   neverseen mask          list what is masked, and switch a category or a family
-                           off for this run
+                           off until it is switched on again (mask --on, --reset)
   neverseen key           print the control key, for the browser extension
   neverseen console       print a one-time link to the console
   neverseen env [--force] [--shell posix|powershell]
@@ -158,6 +158,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return errors.New("no command given")
 	}
 
+	// Checked before anything runs, because these commands act the moment they are
+	// called: ignoring their arguments, `update --help` installed a release and
+	// `key --help` printed the key.
+	if takesNoArguments[args[0]] && len(args) > 1 {
+		if len(args) == 2 && isHelp(args[1]) {
+			printUsage(stdout)
+			return nil
+		}
+		return fmt.Errorf("%s takes no arguments: %s", args[0], strings.Join(args[1:], " "))
+	}
+
 	switch cmd := args[0]; cmd {
 	case "proxy":
 		return runProxy(args[1:], stdout)
@@ -191,6 +202,15 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		printUsage(stdout)
 		return fmt.Errorf("unknown command %q", cmd)
 	}
+}
+
+// takesNoArguments names the commands that ignore their arguments once running.
+var takesNoArguments = map[string]bool{
+	"status": true, "key": true, "console": true, "settings": true, "update": true,
+}
+
+func isHelp(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "-help" || arg == "help"
 }
 
 // runStatus reports what the agent is applying, or that there is nothing there.
@@ -374,8 +394,9 @@ func printRevealBanner(w io.Writer, agent *proxy.Agent, reveal bool) {
 	fmt.Fprintf(w, "  locales:      %s\n", locales)
 	fmt.Fprintf(w, "  substitution: %s\n", state.Substitution)
 	if len(state.Locales) == 0 {
-		fmt.Fprintf(w, "\n  Nothing will be masked: no country pattern set is loaded. Set %s\n", detector.EnvLocale)
-		fmt.Fprintf(w, "  to a country code or %s before trusting an empty console — one of\n  %s.\n",
+		fmt.Fprint(w, "\n  No country pattern set is loaded, so only the locale-independent\n")
+		fmt.Fprintf(w, "  identifiers and the credentials will be masked. Set %s\n", detector.EnvLocale)
+		fmt.Fprintf(w, "  to a country code or %s before trusting a quiet console — one of\n  %s.\n",
 			pii.LocaleEurope, wrapList(pii.LocaleCodes(), 2, usageWidth))
 	}
 
@@ -484,13 +505,24 @@ func serveAgent(logger *slog.Logger, agent *proxy.Agent) error {
 	//
 	// Started whether or not a backend is configured: an agent with none runs no
 	// reporter, and this is then only what lets the settings page enrol it later.
+	//
+	// Its own context rather than the signal's, ended once the server has shut down:
+	// ended by the signal, the last bucket was closed before the requests in flight
+	// finished, and what they cost was counted into a recorder nothing read again.
+	//
+	// TODO: the last delivery now starts after Shutdown, so a stop with a stream open
+	// can take 15s plus ShutdownWait, past launchd's default 20s ExitTimeOut — the
+	// bucket then falls back to the last snapshot. The upgrade path is an ExitTimeOut
+	// in the plist that covers both bounds.
+	superviseCtx, endSupervision := context.WithCancel(context.Background())
+	defer endSupervision()
 	reported := make(chan struct{})
 	if agent.Reporter != nil {
 		logger.Info("supervision enabled, reporting every " + telemetry.DefaultInterval.String())
 	}
 	go func() {
 		defer close(reported)
-		agent.Supervise(ctx)
+		agent.Supervise(superviseCtx)
 	}()
 
 	errs := make(chan error, 1)
@@ -549,6 +581,7 @@ func serveAgent(logger *slog.Logger, agent *proxy.Agent) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	err := server.Shutdown(shutdownCtx)
+	endSupervision()
 
 	// Bounded, because a hung backend must not stop the agent from stopping.
 	select {

@@ -64,3 +64,34 @@ func TestKeyNeverCreatesOne(t *testing.T) {
 		t.Fatal("the command created a key file")
 	}
 }
+
+// A command that acts the moment it runs is checked for arguments first: ignoring
+// them, `key --help` printed the key and `update --help` installed a release.
+func TestACommandThatTakesNoArgumentsActsOnNone(t *testing.T) {
+	home := testHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".neverseen"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".neverseen", "control.key"),
+		[]byte(sampleKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for cmd := range takesNoArguments {
+		var help bytes.Buffer
+		if err := run([]string{cmd, "--help"}, strings.NewReader(""), &help); err != nil {
+			t.Errorf("%s --help: %v", cmd, err)
+		}
+		if !strings.Contains(help.String(), "Usage:") || strings.Contains(help.String(), sampleKey) {
+			t.Errorf("%s --help printed something other than the usage:\n%s", cmd, help.String())
+		}
+
+		var out bytes.Buffer
+		if err := run([]string{cmd, "--unknown"}, strings.NewReader(""), &out); err == nil {
+			t.Errorf("%s --unknown was accepted", cmd)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s --unknown printed %q", cmd, out.String())
+		}
+	}
+}
